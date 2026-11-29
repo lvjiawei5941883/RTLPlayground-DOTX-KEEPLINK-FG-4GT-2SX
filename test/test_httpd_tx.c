@@ -84,7 +84,8 @@ static uint32_t config_erase_addr, config_write_addr;
 static int config_erases, config_writes;
 static uint8_t flash_written[1024];
 static size_t flash_written_len;
-static int flash_write_bad;
+static uint32_t flash_written_base = FIRMWARE_UPLOAD_START;
+static int flash_write_bad, flash_writes_past_area;
 
 const char * const mime_strings[] = { "text/html", "image/svg+xml", "image/x-icon",
 			 "image/png", "text/javascript", "text/css", "text/plain" };
@@ -118,7 +119,12 @@ void flash_write_bytes(uint8_t *ptr)
 			memcpy(written_config, ptr, written_config_len);
 		return;
 	}
-	if (flash_region.addr != FIRMWARE_UPLOAD_START + flash_written_len ||
+	if (flash_region.addr + flash_region.len > (uint32_t)FIRMWARE_UPLOAD_START * 2
+	    || flash_region.addr >= (uint32_t)FIRMWARE_UPLOAD_START * 2) {
+		flash_writes_past_area++;
+		return;
+	}
+	if (flash_region.addr != flash_written_base + flash_written_len ||
 	    flash_region.len > sizeof(flash_written) - flash_written_len) {
 		flash_write_bad = 1;
 		return;
@@ -143,7 +149,9 @@ void execute_config(void) { }
 static unsigned exec_calls;
 void execute_commands(uint8_t *p) { (void)p; exec_calls++; }
 void clear_command_history(void) { }
-void udp_callbacks(void) { }
+static unsigned udp_calls;
+static uint16_t udp_datalen;
+void udp_callbacks(void) { udp_calls++; udp_datalen = uip_datalen(); }
 void tcpip_output(void) { }
 void get_random_32(void) { }
 static uint32_t fake_now;
@@ -328,7 +336,7 @@ static void client_send(uint8_t flags, const char *payload, int plen)
 	if (plen > 0)
 		memcpy(&uip_buf[UIP_LLH_LEN + 20 + hlen], payload, plen);
 
-	uip_len = 20 + hlen + plen;
+	uip_len = UIP_LLH_LEN + 20 + hlen + plen;
 	uip_input();
 	trace("input");
 	cli_seq += plen;
@@ -594,7 +602,7 @@ static void scenario_malformed_tcp_options(void)
 	/* uip_init leaves the slot's MSS alone; clear it so the default is seen. */
 	uip_conns[0].initialmss = uip_conns[0].mss = 0;
 	put_tcp(TCP_SYN, 6 /* 24-byte header */, opts, sizeof(opts), 1000, 44);
-	uip_len = 44;
+	uip_len = UIP_LLH_LEN + 44;
 	uip_input();
 	CHECK(uip_len && (TCPH->flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK),
 	      "malformed SYN options: the walk terminates and a SYN-ACK is sent");
@@ -610,7 +618,7 @@ static void scenario_oversized_data_offset(void)
 {
 	session_start(MSS_FULL);
 	put_tcp(TCP_ACK, 15 /* 60-byte header */, NULL, 0, cli_seq, 40);
-	uip_len = 40;
+	uip_len = UIP_LLH_LEN + 40;
 	uip_input();
 	CHECK(uip_conn_active(0),
 	      "oversized data offset: the segment is dropped, the connection survives");
@@ -636,7 +644,7 @@ static void scenario_mss_zero(void)
 	/* uip_init leaves the slot's MSS alone; clear it so the default is seen. */
 	uip_conns[0].initialmss = uip_conns[0].mss = 0;
 	put_tcp(TCP_SYN, 6 /* 24-byte header */, mss0, sizeof(mss0), 1000, 44);
-	uip_len = 44;
+	uip_len = UIP_LLH_LEN + 44;
 	uip_input();
 	CHECK(uip_conns[0].mss == UIP_TCP_MSS && uip_conns[0].initialmss == UIP_TCP_MSS,
 	      "an advertised MSS of 0 is ignored, the connection keeps the default");
@@ -668,7 +676,7 @@ static void scenario_urg_inline(void)
 	TCPH->wnd[0] = MSS_FULL >> 8; TCPH->wnd[1] = MSS_FULL & 0xff;
 	TCPH->urgp[0] = 0; TCPH->urgp[1] = 2;	/* urgent pointer one past the byte */
 	uip_buf[UIP_LLH_LEN + 40] = 'x';
-	uip_len = 41;
+	uip_len = UIP_LLH_LEN + 41;
 	uip_input();
 	CHECK(uip_conn_active(0),
 	      "URG segment: delivered inline, no out-of-bounds, connection survives");
@@ -690,6 +698,44 @@ static void scenario_urg_get(void)
 	drain(MSS_FULL);
 	CHECK(first_body_mismatch() == -1,
 	      "URG GET: the request is read inline and the file is served");
+}
+
+#define ICMPH		((struct uip_icmpip_hdr *)&uip_buf[UIP_LLH_LEN])
+#define ECHO_LEN	(20 + 8 + 16)
+
+static void put_echo_request(uint16_t total_len)
+{
+	memset(uip_buf, 0xa5, sizeof(uip_buf));
+	memset(uip_buf, 0, UIP_LLH_LEN + ECHO_LEN);
+	ICMPH->vhl = 0x45;
+	ICMPH->len[0] = (uint8_t)(total_len >> 8);
+	ICMPH->len[1] = (uint8_t)(total_len & 0xff);
+	ICMPH->ttl = 64;
+	ICMPH->proto = UIP_PROTO_ICMP;
+	ICMPH->srcipaddr[0] = hton16(0x0a00); ICMPH->srcipaddr[1] = hton16(0x0002);
+	ICMPH->destipaddr[0] = hton16(0x0a00); ICMPH->destipaddr[1] = hton16(0x0001);
+	ICMPH->type = 8;
+	uip_len = UIP_LLH_LEN + ECHO_LEN;
+}
+
+static void scenario_ip_length_beyond_frame(void)
+{
+	uip_init();
+
+	put_echo_request(ECHO_LEN);
+	uip_input();
+	CHECK(uip_len == ECHO_LEN && ICMPH->type == 0,
+	      "IP length control: an echo request that fits its frame is answered");
+
+	put_echo_request(ECHO_LEN + 1);
+	uip_input();
+	CHECK(uip_len == 0,
+	      "IP length: a packet claiming one byte more than the frame holds is dropped");
+
+	put_echo_request(ECHO_LEN + UIP_LLH_LEN);
+	uip_input();
+	CHECK(uip_len == 0,
+	      "IP length: the link-level header does not count towards the packet");
 }
 
 
@@ -805,6 +851,49 @@ static void scenario_upload_reset_owner(void)
 	httpd_appcall();
 	CHECK(reset_calls == 0, "failed CRC verdict ACK does not reset");
 
+}
+
+#define UDPH		((struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN])
+
+static void put_udp(uint16_t total_len)
+{
+	memset(uip_buf, 0, UIP_LLH_LEN + 20 + 8 + 4);
+	UDPH->vhl = 0x45;
+	UDPH->len[0] = (uint8_t)(total_len >> 8);
+	UDPH->len[1] = (uint8_t)(total_len & 0xff);
+	UDPH->ttl = 64;
+	UDPH->proto = UIP_PROTO_UDP;
+	UDPH->srcipaddr[0] = hton16(0x0a00); UDPH->srcipaddr[1] = hton16(0x0002);
+	UDPH->destipaddr[0] = hton16(0x0a00); UDPH->destipaddr[1] = hton16(0x0001);
+	UDPH->srcport = hton16(40000);
+	UDPH->destport = hton16(5353);
+	uip_len = UIP_LLH_LEN + 20 + 8 + 4;
+}
+
+/* An IP length that ends inside the UDP header must not reach the application:
+ * the data length is that length minus both headers. */
+static void scenario_udp_shorter_than_its_header(void)
+{
+	uip_ipaddr_t any = { 0, 0 };
+	struct uip_udp_conn *c;
+
+	uip_init();
+	c = uip_udp_new(&any, 0);
+	uip_udp_bind(c, hton16(5353));
+
+	udp_calls = 0;
+	put_udp(20 + 8 + 4);
+	uip_input();
+	CHECK(udp_calls == 1 && udp_datalen == 4,
+	      "short UDP control: a whole datagram reaches the application with its length");
+
+	udp_calls = 0;
+	put_udp(20 + 4);
+	uip_input();
+	CHECK(udp_calls == 0,
+	      "short UDP: a datagram that ends inside its header is dropped");
+	uip_udp_remove(c);
+	uip_len = 0;
 }
 
 static void scenario_fragmented_post_header(void)
@@ -1029,6 +1118,22 @@ static void scenario_fragmented_get_cookie_value(void)
 	client_send(TCP_ACK | TCP_PSH, second, (int)strlen(second));
 	CHECK(stream_contains("HTTP/1.1 200 OK\r\n"),
 	      "fragmented GET cookie value: split session value authenticates");
+}
+
+static void scenario_cookie_with_longer_name(void)
+{
+	static const char get[] =
+		"GET " PROTECTED_FILE_NAME " HTTP/1.1\r\n"
+		"Host: sw\r\n"
+		"Cookie: grafana_session=abcdef; session=0123456789ab\r\n"
+		"\r\n";
+
+	session_start(MSS_FULL);
+	strcpy(session_id, "0123456789ab");
+
+	client_send(TCP_ACK | TCP_PSH, get, (int)strlen(get));
+	CHECK(stream_contains("HTTP/1.1 200 OK\r\n") && !stream_contains("Location: login.html\r\n"),
+	      "cookie: another cookie whose name ends in session does not hide ours");
 }
 
 static void scenario_split_get_header_terminator(void)
@@ -1388,6 +1493,50 @@ static int upload_in_two(uint8_t *body, uint16_t body_len, uint16_t split)
 		&& flash_written_len == UPLOAD_LEN + 1 && !flash_written[UPLOAD_LEN];
 }
 
+static int upload_at_end_of_area(uint16_t len)
+{
+	uint8_t body[FLASH_PAGE_SIZE + 8 + sizeof(UPLOAD_TRAILER)];
+
+	memset(body, 'A', len);
+	memcpy(body + len, UPLOAD_TRAILER, sizeof(UPLOAD_TRAILER) - 1);
+
+	flash_written_base = (uint32_t)FIRMWARE_UPLOAD_START * 2 - FLASH_PAGE_SIZE;
+	uptr = flash_written_base;
+	write_len = 0;
+	bindex = 0;
+	verify_crc = 0;
+	slen = 0;
+	flash_written_len = 0;
+	flash_write_bad = 0;
+	flash_writes_past_area = 0;
+	strcpy((char *)boundary, UPLOAD_BOUNDARY);
+	uip_conn = &uip_conns[0];
+	uip_conn->appstate.tstate = TSTATE_POST;
+
+	upload_settings.p = body;
+	upload_settings.bptr = 0;
+	upload_settings.plen = len + sizeof(UPLOAD_TRAILER) - 1;
+	stream_upload();
+	flash_written_base = FIRMWARE_UPLOAD_START;
+	return uip_conn->appstate.tstate == TSTATE_NONE && !flash_write_bad;
+}
+
+static void scenario_upload_end_of_area(void)
+{
+	printf("\n-- upload: the end of the image area --\n");
+
+	CHECK(upload_at_end_of_area(FLASH_PAGE_SIZE - 1)
+	      && flash_written_len == FLASH_PAGE_SIZE && !flash_writes_past_area,
+	      "upload: an image one byte short of the area is staged with its terminator");
+	CHECK(upload_at_end_of_area(FLASH_PAGE_SIZE)
+	      && flash_written_len == FLASH_PAGE_SIZE && !flash_writes_past_area,
+	      "upload: an image that fills the area writes nothing behind it");
+	CHECK(upload_at_end_of_area(FLASH_PAGE_SIZE + 1)
+	      && flash_written_len == FLASH_PAGE_SIZE && !flash_writes_past_area
+	      && slen >= 12 && !memcmp(outbuf, "HTTP/1.1 400", 12),
+	      "upload: an image one byte longer than the area is refused, nothing written behind it");
+}
+
 static void scenario_upload_cr_before_boundary(void)
 {
 	uint8_t body[UPLOAD_LEN + sizeof(UPLOAD_TRAILER)];
@@ -1480,9 +1629,11 @@ int main(int argc, char **argv)
 	scenario_mss_zero();
 	scenario_urg_inline();
 	scenario_urg_get();
+	scenario_ip_length_beyond_frame();
 	scenario_upload_reset_owner();
 	scenario_fragmented_post_header();
 	scenario_split_content_type();
+	scenario_udp_shorter_than_its_header();
 	scenario_split_header_terminator();
 	scenario_header_then_body();
 	scenario_header_with_partial_body();
@@ -1492,6 +1643,7 @@ int main(int argc, char **argv)
 	scenario_reset_after_ack();
 	scenario_fragmented_get_cookie();
 	scenario_fragmented_get_cookie_value();
+	scenario_cookie_with_longer_name();
 	scenario_split_get_header_terminator();
 	scenario_fragmented_get_without_cookie();
 	scenario_post_path_without_separator();
@@ -1504,6 +1656,7 @@ int main(int argc, char **argv)
 	scenario_upload("no part Content-Type", "", 0);
 	scenario_upload_cr_before_boundary();
 	scenario_upload_last_byte();
+	scenario_upload_end_of_area();
 	scenario_upload_broken_matches();
 
 	scenario_login_with_valid_cookie_reuses_its_slot();
