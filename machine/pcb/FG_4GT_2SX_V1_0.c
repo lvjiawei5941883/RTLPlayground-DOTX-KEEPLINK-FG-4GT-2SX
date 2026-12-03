@@ -11,7 +11,11 @@
  *   右笼 detect : GPIO37              -> GPIO50_I2C_SCL2_UART1_TX
  *   reset       : GPIO_NA             -> GPIO54_ACL_BIT2_EN
  *
- * I2C / sds / tx_disable 与上游一致，未改动（已由 RTL_4GT_2S__V1_04 交叉验证同板）。
+ * I2C / tx_disable 与上游一致，未改动（已由 RTL_4GT_2S__V1_04 交叉验证同板）。
+ *
+ * 迁移说明：上游已把机型接口从 sfp_port[] / n_sfp / is_sfp / phys_to_log_port
+ * 重构为 sds_settings[2]（sds_settings[0] = MAC3/SDS0，sds_settings[1] = MAC8/SDS1），
+ * 且 log_to_phys_port 的空端口改用 NOP(0xFF)。本文件已按新接口改写。
  */
 
 #define MACHINE_CHIPSET RTL8372
@@ -19,24 +23,21 @@
 
 __code const struct machine machine = {
 	MACHINE_COMMON_SETTING,
-	.n_sfp = 2,
-	.log_to_phys_port = {0, 0, 0, 6, 1, 2, 3, 4, 5},
-	.phys_to_log_port = {4, 5, 6, 7, 8, 3, 0, 0, 0},
-	.is_sfp = {0, 0, 0, 2, 0, 0, 0, 0, 1},
+	.log_to_phys_port = {NOP, NOP, NOP, 6, 1, 2, 3, 4, 5},
 
-	// Left SFP port
-	.sfp_port[0].pin_detect = GPIO30_ACL_BIT3_EN,
-	.sfp_port[0].pin_los = GPIO37,
-	.sfp_port[0].pin_tx_disable = GPIO_NA,
-	.sfp_port[0].sds = 1,
-	.sfp_port[0].i2c = I2CBUS( GPIO39_I2C_SDA4, GPIO40_I2C_SCL3_MDC1 ),
+	// Right SFP port (SDS0 / MAC3)
+	.sds_settings[0].usage = SDS_SFP,
+	.sds_settings[0].sds_settings_t.sfp.pin_detect = GPIO50_I2C_SCL2_UART1_TX,
+	.sds_settings[0].sds_settings_t.sfp.pin_los = GPIO_NA,
+	.sds_settings[0].sds_settings_t.sfp.pin_tx_disable = GPIO_NA,
+	.sds_settings[0].sds_settings_t.sfp.i2c = I2CBUS( GPIO41_I2C_SDA3_MDIO1, GPIO40_I2C_SCL3_MDC1 ),
 
-	// Right SFP port
-	.sfp_port[1].pin_detect = GPIO50_I2C_SCL2_UART1_TX,
-	.sfp_port[1].pin_los = GPIO_NA,
-	.sfp_port[1].pin_tx_disable = GPIO_NA,
-	.sfp_port[1].sds = 0,
-	.sfp_port[1].i2c = I2CBUS( GPIO41_I2C_SDA3_MDIO1, GPIO40_I2C_SCL3_MDC1 ),
+	// Left SFP port (SDS1 / MAC8)
+	.sds_settings[1].usage = SDS_SFP,
+	.sds_settings[1].sds_settings_t.sfp.pin_detect = GPIO30_ACL_BIT3_EN,
+	.sds_settings[1].sds_settings_t.sfp.pin_los = GPIO37,
+	.sds_settings[1].sds_settings_t.sfp.pin_tx_disable = GPIO_NA,
+	.sds_settings[1].sds_settings_t.sfp.i2c = I2CBUS( GPIO39_I2C_SDA4, GPIO40_I2C_SCL3_MDC1 ),
 
 	.reset_pin = GPIO54_ACL_BIT2_EN,
 	.high_leds = { .mux = LED_27 | LED_28_SYS | LED_29, .enable = LED_28_SYS | LED_29 },
@@ -75,11 +76,11 @@ __code const struct machine machine = {
 	 },
 	.led_mux_custom = 1,
 	.led_mux = {
-				0x0c, 0x0d, 0x0e, 0x10, 0x11, 0x12, 0x14, 0x3f, 0x15, 0x16,
-				0x18, 0x0e, 0x19, 0x11, 0x12, 0x1a, 0x15, 0x16, 0x1c, 0x19,
-				0x1a, 0x1d, 0x1d, 0x1e, 0x1e, 0x20, 0x21, 0x22
-		},
-	};
+			0x0c, 0x0d, 0x0e, 0x10, 0x11, 0x12, 0x14, 0x3f, 0x15, 0x16,
+			0x18, 0x0e, 0x19, 0x11, 0x12, 0x1a, 0x15, 0x16, 0x1c, 0x19,
+			0x1a, 0x1d, 0x1d, 0x1e, 0x1e, 0x20, 0x21, 0x22
+	},
+};
 
 MACHINE_CUSTOM_INIT(
 	REG_SET(RTL837X_REG_LED_GLB_IO_EN, 0x7624155b);
