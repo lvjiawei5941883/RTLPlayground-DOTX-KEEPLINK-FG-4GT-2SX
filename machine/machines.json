@@ -385,8 +385,8 @@
     "pcb": "PCB_SWTG018AS_V2_1_0_19030"
   },
   {
-    "machine": "FG_4GT_2SX_V1_0",
-    "friendly_name": "广睿杰 GRJ-4GT-2SX V1.0",
-    "pcb": "FG_4GT_2SX_V1_0"
+    "machine": "TP_LINK_TL_SG108S_M2",
+    "friendly_name": "TP-Link TL-SG108S-M2",
+    "pcb": "2000000873"
   }
 ]
