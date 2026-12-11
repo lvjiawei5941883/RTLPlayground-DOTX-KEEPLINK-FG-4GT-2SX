@@ -130,6 +130,11 @@
     "pcb": "PCB_310S_4T2XT_V1_0_0_22273"
   },
   {
+    "machine": "HORACO_ZX_AFGW_SWTG218ANS_150",
+    "friendly_name": "Horaco ZX-AFGW-SWTG218ANS-150",
+    "pcb": "PCB_AFG_SWTG118ANS_V1_2_17459"
+  },
+  {
     "machine": "HORACO_ZX_SG4T2",
     "friendly_name": "Horaco ZX-SG4T2",
     "pcb": "PCB_SWTG024AS_A_V2_0_1_19650__UNMANAGED"
@@ -368,6 +373,11 @@
     "machine": "YUANLEY_YS25_0402M",
     "friendly_name": "YuanLey YS25-0402M",
     "pcb": "S25G2206FP_V1_1"
+  },
+  {
+    "machine": "YULINCA_2G09110GSMN",
+    "friendly_name": "YuLinca 2G09110GSMN",
+    "pcb": "PCB_SWTG018AS_A_V2_0_1_19649"
   },
   {
     "machine": "ZOERAX_HG0402XG",
