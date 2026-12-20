@@ -248,7 +248,7 @@
     "machine": "MOKERLINK_2G05110GS",
     "friendly_name": "MokerLink 2G05110GS",
     "pcb": "PCB_SWTG115AS_V1_0_11639"
-  },  
+  },
   {
     "machine": "MOKERLINK_2G08110GSN",
     "friendly_name": "MokerLink 2G08110GSN",
@@ -448,5 +448,10 @@
     "machine": "KuWFi_HG0801XG_P",
     "friendly_name": "KuWfi HG0801XG-P",
     "pcb": "HG0801XG_V1_1"
+  },
+  {
+    "machine": "FG_4GT_2SX_V1_0",
+    "friendly_name": "广睿杰 GRJ-4GT-2SX V1.0",
+    "pcb": "FG_4GT_2SX_V1_0"
   }
 ]
