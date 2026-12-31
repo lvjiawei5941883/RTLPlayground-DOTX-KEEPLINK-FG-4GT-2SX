@@ -483,5 +483,10 @@
     "machine": "NPA_AP_7024_2_5G",
     "friendly_name": "NPA AP-7024-2.5G",
     "pcb": "F7005_2_5GPOE_V1_0"
+  },
+  {
+    "machine": "FG_4GT_2SX_V1_0",
+    "friendly_name": "广睿杰 GRJ-4GT-2SX V1.0",
+    "pcb": "FG_4GT_2SX_V1_0"
   }
 ]
